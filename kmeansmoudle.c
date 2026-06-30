@@ -1,7 +1,7 @@
-# define PY_SSIZE_T_CLEAN
+#define PY_SSIZE_T_CLEAN
 #define _GNU_SOURCE
 
-# include <Python.h>
+#include <Python.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -10,18 +10,8 @@
 
 void *safe_realloc(void *pointer, size_t new_size);
 
-/*cheacking integers validation*/
-bool parse_strict_integer(const char *str, int *out_value);
-
-/*parsing the arguments and validating them*/
-bool parse_arguments(int argc, char *argv[], int *K, int *iter);
-
 /*calculating the euclidian distance between two vectors*/
 double calc_euclidian_distance(double *vec1, double *vec2, int d);
-
-double **read_vectors_from_file(FILE *file, int *N, int *d);
-
-double **init_centroids(double **pListOfVec, int K, int d);
 
 void assign_vectors_to_clusters(double **pListOfVec, double **pCentroids, int *assignmentsToClusters, int N, int K, int d);
 
@@ -29,87 +19,119 @@ double *update_centroid(double **pListOfVec, int *assignmentsToClusters, int clu
 
 void cleanup(double **pListOfVec, double **pCentroids, double *pCentroid, int *assignmentsToClusters, int N, int K, char *pLine, double *pVector);
 
-void print_centroids(double **pCentroids, int K, int d);
+double **python_list_to_matrix_array(PyObject *pyList, int N, int d);
 
-double **python_list_to_matrix_array(PyObject *pyList, int *N, int *d){
+int *python_list_to_int_array(PyObject *pyList, int k);
 
-    double **pList = NULL;
-    int i, j;
+PyObject *matrix_array_to_python_list(double **matrix, int N, int d);
 
-    *N = (int)PyList_Size(pyList);
-    if (*N == 0) {
-        return NULL; // Return NULL for empty list
-    }
+double **run_kmeans(double **pListOfVec, double **pCentroids, int *assignmentsToClusters, int N, int K, int d, int iter);
 
-    PyObject *first_vector = PyList_GetItem(pyList, 0);
-    *d = (int)PyList_Size(first_vector);
-    if (*d == 0) {
-        return NULL; // Return NULL for empty list
-    }
-
-    **pList = malloc(*N * sizeof(double*));
-    for (int i = 0; i < *N; i++) {
-        PyObject *vector = PyList_GetItem(pyList, i);
-        pListOfVec[i] = malloc(*d * sizeof(double));
-        for (int j = 0; j < *d; j++){
-            PyObject *item = PyList_GetItem(vector, j);
-            pListOfVec[i][j] = PyFloat_AsDouble(item);
-        }
-    }
-    return pList;
-}
-
-
-static PyObject* geo_sum(PyObject *self, PyObject *args)
+static PyObject *kmeans(PyObject *self, PyObject *args)
 {
     int iter;
     int k, N, d;
-    PyObject *pyCentroids;
-    PyObject *pyListOfVec;
+    PyObject *pyCentroids, *pyListOfVec, *pyAssignmentsToClusters;
     double **pCentroids = NULL, **pListOfVec = NULL;
+    int *assignmentsToClusters = NULL;
 
-    if(!PyArg_ParseTuple(args, "OOii", *pyCentroids, *pyListOfVec, &iter, &k)) {
-        return NULL; 
+    if (!PyArg_ParseTuple(args, "OOOiiii", &pyCentroids, &pyListOfVec, &pyAssignmentsToClusters, &N, &k, &d, &iter))
+    {
+        return NULL;
     }
 
-    pCentroids = python_list_to_matrix_array(pyCentroids, &k, &d);
-    pListOfVec = python_list_to_matrix_array(pyListOfVec, &N, &d);
+    if (!PyList_Check(pyCentroids) || !PyList_Check(pyListOfVec) || !PyList_Check(pyAssignmentsToClusters))
+    {
+        PyErr_SetString(PyExc_TypeError, "Arguments must be lists");
+        return NULL;
+    }
 
-    
+    pCentroids = python_list_to_matrix_array(pyCentroids, k, d);
+    if (pCentroids == NULL)
+    {
+        PyErr_SetString(PyExc_ValueError, "Invalid centroids list");
+        cleanup(NULL, pCentroids, NULL, NULL, N, k, NULL, NULL);
+        return NULL;
+    }
 
-    return Py_BuildValue("d", kmeans(z, n)); /*  Py_BuildValue(...) returns a PyObject*  */
+    pListOfVec = python_list_to_matrix_array(pyListOfVec, N, d);
+    if (pListOfVec == NULL)
+    {
+        PyErr_SetString(PyExc_ValueError, "Invalid vectors list");
+        cleanup(NULL, pCentroids, NULL, NULL, N, k, NULL, NULL);
+        return NULL;
+    }
+
+    assignmentsToClusters = python_list_to_int_array(pyAssignmentsToClusters, N);
+    if (assignmentsToClusters == NULL)
+    {
+        PyErr_SetString(PyExc_ValueError, "Invalid assignments list");
+        cleanup(pListOfVec, pCentroids, NULL, NULL, N, k, NULL, NULL);
+        return NULL;
+    }
+
+    run_kmeans(pListOfVec, pCentroids, assignmentsToClusters, N, k, d, iter);
+
+    PyObject *resultList = matrix_array_to_python_list(pCentroids, k, d);
+
+    cleanup(pListOfVec, pCentroids, NULL, assignmentsToClusters, N, k, NULL, NULL);
+
+    if (resultList == NULL)
+    {
+        PyErr_SetString(PyExc_ValueError, "Failed to convert result to Python list");
+        return NULL;
+    }
+
+    return resultList;
 }
 
-int main(int argc, char *argv[])
+/*-------------Method table-------------*/
+
+static PyMethodDef kmeansMethods[] = {
+    {"kmeans",
+     (PyCFunction)kmeans,
+     METH_VARARGS,
+     PyDoc_STR("kmeans(centroids, vectors, assignments, N, k, d, iter)\n\n"
+               "Run k-means clustering algorithm.\n"
+               "centroids: list of initial centroids (list of lists)\n"
+               "vectors: list of vectors to cluster (list of lists)\n"
+               "assignments: list to store assignments of vectors to clusters (list of ints)\n"
+               "N: number of vectors\n"
+               "k: number of clusters\n"
+               "d: dimension of vectors\n"
+               "iter: maximum number of iterations")},
+    {NULL, NULL, 0, NULL}};
+
+/*-------------Module definition-------------*/
+
+static struct PyModuleDef kmeansmodule = {
+    PyModuleDef_HEAD_INIT,
+    "kmeansmodule",
+    "Python wrapper for k-means",
+    -1,
+    kmeansMethods};
+
+/*-------------Module initialization-------------*/
+
+PyMODINIT_FUNC PyInit_kmeansmodule(void)
 {
-    int N = 0, K = 0, d = 0,counter = 0,j=0;
-    double **pCentroids = NULL, **pListOfVec = NULL;
-    int iter = 2;
+    PyObject *m;
+    m = PyModule_Create(&kmeansmodule);
+    if (!m)
+    {
+        return NULL;
+    }
+    return m;
+}
+
+double **run_kmeans(double **pListOfVec, double **pCentroids, int *assignmentsToClusters, int N, int K, int d, int iter)
+{
+    int counter = 0, i = 0;
     const double EPSILON = 0.001;
     double deltaCentroids = 0.0;
-    int *assignmentsToClusters;
     bool isConverged = false;
 
-    if (!parse_arguments(argc, argv, &K, &iter))
-    {
-        return 1;
-    }
-
-    /*read the vectors*/
-    pListOfVec = read_vectors_from_file(stdin, &N, &d);
-
-    if ((N <= K) || (K < 2))
-    {
-        printf("Incorrect number of clusters!\n");
-        return 1;
-    }
-
-
     /*fun begins*/
-    assignmentsToClusters = malloc(N * sizeof(int));
-
-    /*initialize the centroids*/
-    pCentroids = init_centroids(pListOfVec, K, d);
 
     while (counter < iter && !isConverged)
     {
@@ -118,24 +140,91 @@ int main(int argc, char *argv[])
         assign_vectors_to_clusters(pListOfVec, pCentroids, assignmentsToClusters, N, K, d);
 
         /* step 2: update centroids and calculate the difference */
-        for (j = 0; j < K; j++)
+        for (i = 0; i < K; i++)
         {
-            double *oldCentroid = pCentroids[j];
-            double *newCentroid = update_centroid(pListOfVec, assignmentsToClusters, j, N, d, oldCentroid);
+            double *oldCentroid = pCentroids[i];
+            double *newCentroid = update_centroid(pListOfVec, assignmentsToClusters, i, N, d, oldCentroid);
             deltaCentroids = calc_euclidian_distance(newCentroid, oldCentroid, d);
             if (deltaCentroids >= EPSILON)
             {
                 isConverged = false;
             }
-            pCentroids[j] = newCentroid;
+            pCentroids[i] = newCentroid;
             cleanup(NULL, NULL, oldCentroid, NULL, 0, 0, NULL, NULL);
         }
         counter++;
     }
-    print_centroids(pCentroids, K, d);
-    cleanup(pListOfVec, pCentroids, NULL, assignmentsToClusters, N, K, NULL, NULL);
-    
-    return 0;
+    return pCentroids;
+}
+
+double **python_list_to_matrix_array(PyObject *pyList, int N, int d)
+{
+
+    double **pList = NULL;
+    int i, j;
+
+    pList = malloc(N * sizeof(double *));
+    if (pList == NULL)
+    {
+        PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for pList");
+        return NULL; // Return NULL if memory allocation fails
+    }
+
+    for (i = 0; i < N; i++)
+    {
+        PyObject *vector = PyList_GetItem(pyList, i);
+        pList[i] = malloc(d * sizeof(double));
+        if (pList[i] == NULL)
+        {
+            PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for pList[i]");
+            cleanup(pList, NULL, NULL, NULL, i, 0, NULL, NULL);
+
+            return NULL; // Return NULL if memory allocation fails
+        }
+        for (j = 0; j < d; j++)
+        {
+            PyObject *item = PyList_GetItem(vector, j);
+            pList[i][j] = PyFloat_AsDouble(item);
+
+            if (PyErr_Occurred())
+            {
+                PyErr_SetString(PyExc_TypeError, "Invalid item in list: expected a float");
+                cleanup(pList, NULL, NULL, NULL, i + 1, 0, NULL, NULL);
+                return NULL; // Return NULL if conversion fails
+            }
+        }
+    }
+    return pList;
+}
+
+int *python_list_to_int_array(PyObject *pyList, int k)
+{
+    int *array = malloc(k * sizeof(int));
+    if (array == NULL)
+    {
+        PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for int array");
+        return NULL; // Return NULL if memory allocation fails
+    }
+    PyObject *item;
+    int i;
+    for (i = 0; i < k; i++)
+    {
+        item = PyList_GetItem(pyList, i);
+        if (!PyLong_Check(item))
+        {
+            PyErr_SetString(PyExc_TypeError, "Invalid item in list: expected an integer");
+            free(array);
+            return NULL; // Return NULL if item is not an integer
+        }
+        array[i] = (int)PyLong_AsLong(item);
+        if (PyErr_Occurred())
+        {
+            PyErr_SetString(PyExc_TypeError, "Error converting item to integer");
+            free(array);
+            return NULL; // Return NULL if conversion fails
+        }
+    }
+    return array;
 }
 
 void *safe_realloc(void *pointer, size_t new_size)
@@ -151,26 +240,6 @@ void *safe_realloc(void *pointer, size_t new_size)
     return new_pointer;
 }
 
-bool parse_strict_integer(const char *str, int *out_value)
-{
-    char *endptr;
-    double val = strtod(str, &endptr);
-    if (str == endptr)
-    {
-        return false;
-    }
-    if (*endptr != '\0' && *endptr != '\n')
-    {
-        return false;
-    }
-    if (val != (int)val)
-    {
-        return false;
-    }
-    *out_value = (int)val;
-    return true;
-}
-
 double calc_euclidian_distance(double *vec1, double *vec2, int d)
 {
     int i;
@@ -182,103 +251,9 @@ double calc_euclidian_distance(double *vec1, double *vec2, int d)
     return sqrt(sum);
 }
 
-bool parse_arguments(int argc, char *argv[], int *K, int *iter)
-{
-    if (argc > 3 || argc < 2)
-    {
-        fprintf(stderr, "An Error Has Occured\n");
-        return false;
-    }
-
-    if (!parse_strict_integer(argv[1], K))
-    {
-        fprintf(stderr, "Incorrect number of clusters!\n");
-        return false;
-    }
-
-    if (argc == 3)
-    {
-        if (!parse_strict_integer(argv[2], iter))
-        {
-            fprintf(stderr, "Incorrect maximum iteration!\n");
-            return false;
-        }
-    }
-    else
-    {
-        *iter = 400;
-    }
-
-    if (*iter > 799 || *iter < 2)
-    {
-        printf("Incorrect maximum iteration!\n");
-        return false;
-    }
-    return true;
-}
-
-double **read_vectors_from_file(FILE *file, int *N, int *d)
-{
-    size_t len = 0;
-    char *pLine = NULL;
-    int capacity = 5, capacityVecList = 5;
-    double **pListOfVec = malloc(capacityVecList * sizeof(double *));
-
-    while ((getline(&pLine, &len, file)) != -1)
-    {
-        int current_d = 0;
-        double *pVector = malloc(capacity * sizeof(double));
-        char *token = strtok(pLine, ",");
-        double **temp;
-        /* initialize the vector */
-        while (token != NULL)
-        {
-            if (current_d == capacity)
-            {
-                capacity *= 2;
-                pVector = safe_realloc(pVector, capacity * sizeof(double));
-            }
-            pVector[current_d] = atof(token);
-            current_d++;
-            token = strtok(NULL, ",");
-        }
-
-        if (*d == 0)
-        {
-            *d = current_d;
-        }
-        /*add the vector to the list*/
-        if (*N == capacityVecList)
-        {
-            capacityVecList *= 2;
-            temp = safe_realloc(pListOfVec, capacityVecList * sizeof(double *));
-            pListOfVec = temp;
-        }
-        pListOfVec[*N] = safe_realloc(pVector, *d * sizeof(double));
-        (*N)++;
-    }
-    cleanup(NULL, NULL, NULL, NULL, 0, 0, pLine, NULL);
-    return pListOfVec;
-}
-
-double **init_centroids(double **pListOfVec, int K, int d)
-{
-    int i,j;
-    double **pCentroids = malloc(K * sizeof(double *));
-    for (i = 0; i < K; i++)
-    {
-        pCentroids[i] = malloc(d * sizeof(double));
-        for (j = 0; j < d; j++)
-        {
-            pCentroids[i][j] = pListOfVec[i][j];
-        }
-    }
-    return pCentroids;
-}
-
 void assign_vectors_to_clusters(double **pListOfVec, double **pCentroids, int *assignmentsToClusters, int N, int K, int d)
 {
-    int i,j;
+    int i, j;
     for (i = 0; i < N; i++)
     {
         double minDistance = calc_euclidian_distance(pListOfVec[i], pCentroids[0], d);
@@ -298,7 +273,7 @@ void assign_vectors_to_clusters(double **pListOfVec, double **pCentroids, int *a
 
 double *update_centroid(double **pListOfVec, int *assignmentsToClusters, int clusterIndex, int N, int d, double *oldCentroid)
 {
-    int i,j,total = 0;
+    int i, j, total = 0;
     double *newCentroid;
     newCentroid = calloc(d, sizeof(double));
     for (i = 0; i < N; i++)
@@ -311,7 +286,7 @@ double *update_centroid(double **pListOfVec, int *assignmentsToClusters, int clu
             }
             total++;
         }
-    } 
+    }
     if (total == 0)
     {
         for (i = 0; i < d; i++)
@@ -330,7 +305,8 @@ double *update_centroid(double **pListOfVec, int *assignmentsToClusters, int clu
 void cleanup(double **pListOfVec, double **pCentroids, double *pCentroid, int *assignmentsToClusters, int N, int K, char *pLine, double *pVector)
 {
     int i;
-    if (pLine != NULL){
+    if (pLine != NULL)
+    {
         free(pLine);
     }
     if (pVector != NULL)
@@ -363,19 +339,42 @@ void cleanup(double **pListOfVec, double **pCentroids, double *pCentroid, int *a
     }
 }
 
-void print_centroids(double **pCentroids, int K, int d)
+PyObject *matrix_array_to_python_list(double **matrix, int N, int d)
 {
     int i, j;
-    for (i = 0; i < K; i++)
+
+    PyObject *outputList = PyList_New(N);
+    if (outputList == NULL)
     {
+        PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for outputList");
+        return NULL; // Return NULL if memory allocation fails
+    }
+
+    PyObject *item;
+    PyObject *vectorList;
+
+    for (i = 0; i < N; i++)
+    {
+        vectorList = PyList_New(d);
+        if (vectorList == NULL)
+        {
+            PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for vectorList");
+            Py_DECREF(outputList);
+            return NULL;
+        }
         for (j = 0; j < d; j++)
         {
-            printf("%.4f", pCentroids[i][j]);
-            if (j < d - 1)
+            item = PyFloat_FromDouble(matrix[i][j]);
+            if (item == NULL)
             {
-                printf(",");
+                PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for item");
+                Py_DECREF(outputList);
+                Py_DECREF(vectorList);
+                return NULL;
             }
+            PyList_SET_ITEM(vectorList, j, item);
         }
-        printf("\n");
+        PyList_SET_ITEM(outputList, i, vectorList);
     }
+    return outputList;
 }

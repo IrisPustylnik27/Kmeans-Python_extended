@@ -1,8 +1,8 @@
 from setuptools import setup, Extension
 
-module = Extension('kmeansmodule', sources=['kmeansmodule.c'])
+module = Extension('mykmeanssp', sources=['kmeansmodule.c'])
 setup(
-    name='kmeansmodule',
+    name='mykmeanssp',
     version='1.0',
     description='K-means clustering module',
     ext_modules=[module]

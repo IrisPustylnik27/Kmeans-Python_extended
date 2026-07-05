@@ -25,31 +25,31 @@ int *python_list_to_int_array(PyObject *pyList, int k);
 
 PyObject *matrix_array_to_python_list(double **matrix, int N, int d);
 
-double **run_kmeans(double **pListOfVec, double **pCentroids, int *assignmentsToClusters, int N, int K, int d, int iter);
+double **run_kmeans(double **pListOfVec, double **pCentroids, int N, int K, int d, int iter, double epsilon);
 
-static PyObject *kmeans(PyObject *self, PyObject *args)
+static PyObject *fit(PyObject *self, PyObject *args)
 {
     int iter;
     int k, N, d;
-    PyObject *pyCentroids, *pyListOfVec, *pyAssignmentsToClusters;
+    double epsilon;
+    PyObject *pyCentroids, *pyListOfVec;
     double **pCentroids = NULL, **pListOfVec = NULL;
-    int *assignmentsToClusters = NULL;
 
-    if (!PyArg_ParseTuple(args, "OOOiiii", &pyCentroids, &pyListOfVec, &pyAssignmentsToClusters, &N, &k, &d, &iter))
+    if (!PyArg_ParseTuple(args, "OOiiiid", &pyCentroids, &pyListOfVec, &N, &k, &d, &iter, &epsilon))
     {
         return NULL;
     }
 
-    if (!PyList_Check(pyCentroids) || !PyList_Check(pyListOfVec) || !PyList_Check(pyAssignmentsToClusters))
+    if (!PyList_Check(pyCentroids) || !PyList_Check(pyListOfVec))
     {
-        PyErr_SetString(PyExc_TypeError, "Arguments must be lists");
+        PyErr_SetString(PyExc_TypeError, "An Error Has Occurred");
         return NULL;
     }
 
     pCentroids = python_list_to_matrix_array(pyCentroids, k, d);
     if (pCentroids == NULL)
     {
-        PyErr_SetString(PyExc_ValueError, "Invalid centroids list");
+        PyErr_SetString(PyExc_ValueError, "An Error Has Occurred");
         cleanup(NULL, pCentroids, NULL, NULL, N, k, NULL, NULL);
         return NULL;
     }
@@ -57,28 +57,24 @@ static PyObject *kmeans(PyObject *self, PyObject *args)
     pListOfVec = python_list_to_matrix_array(pyListOfVec, N, d);
     if (pListOfVec == NULL)
     {
-        PyErr_SetString(PyExc_ValueError, "Invalid vectors list");
+        PyErr_SetString(PyExc_ValueError, "An Error Has Occurred");
         cleanup(NULL, pCentroids, NULL, NULL, N, k, NULL, NULL);
         return NULL;
     }
 
-    assignmentsToClusters = python_list_to_int_array(pyAssignmentsToClusters, N);
-    if (assignmentsToClusters == NULL)
+    if (run_kmeans(pListOfVec, pCentroids, N, k, d, iter, epsilon) == NULL)
     {
-        PyErr_SetString(PyExc_ValueError, "Invalid assignments list");
         cleanup(pListOfVec, pCentroids, NULL, NULL, N, k, NULL, NULL);
         return NULL;
     }
 
-    run_kmeans(pListOfVec, pCentroids, assignmentsToClusters, N, k, d, iter);
-
     PyObject *resultList = matrix_array_to_python_list(pCentroids, k, d);
 
-    cleanup(pListOfVec, pCentroids, NULL, assignmentsToClusters, N, k, NULL, NULL);
+    cleanup(pListOfVec, pCentroids, NULL, NULL, N, k, NULL, NULL);
 
     if (resultList == NULL)
     {
-        PyErr_SetString(PyExc_ValueError, "Failed to convert result to Python list");
+        PyErr_SetString(PyExc_ValueError, "An Error Has Occurred");
         return NULL;
     }
 
@@ -88,35 +84,35 @@ static PyObject *kmeans(PyObject *self, PyObject *args)
 /*-------------Method table-------------*/
 
 static PyMethodDef kmeansMethods[] = {
-    {"kmeans",
-     (PyCFunction)kmeans,
+    {"fit",
+     (PyCFunction)fit,
      METH_VARARGS,
-     PyDoc_STR("kmeans(centroids, vectors, assignments, N, k, d, iter)\n\n"
+     PyDoc_STR("fit(centroids, vectors, N, k, d, iter, epsilon)\n\n"
                "Run k-means clustering algorithm.\n"
                "centroids: list of initial centroids (list of lists)\n"
                "vectors: list of vectors to cluster (list of lists)\n"
-               "assignments: list to store assignments of vectors to clusters (list of ints)\n"
                "N: number of vectors\n"
                "k: number of clusters\n"
                "d: dimension of vectors\n"
-               "iter: maximum number of iterations")},
+               "iter: maximum number of iterations\n"
+               "epsilon: convergence threshold")},
     {NULL, NULL, 0, NULL}};
 
 /*-------------Module definition-------------*/
 
-static struct PyModuleDef kmeansmodule = {
+static struct PyModuleDef mykmeanssp = {
     PyModuleDef_HEAD_INIT,
-    "kmeansmodule",
+    "mykmeanssp",
     "Python wrapper for k-means",
     -1,
     kmeansMethods};
 
 /*-------------Module initialization-------------*/
 
-PyMODINIT_FUNC PyInit_kmeansmodule(void)
+PyMODINIT_FUNC PyInit_mykmeanssp(void)
 {
     PyObject *m;
-    m = PyModule_Create(&kmeansmodule);
+    m = PyModule_Create(&mykmeanssp);
     if (!m)
     {
         return NULL;
@@ -124,12 +120,20 @@ PyMODINIT_FUNC PyInit_kmeansmodule(void)
     return m;
 }
 
-double **run_kmeans(double **pListOfVec, double **pCentroids, int *assignmentsToClusters, int N, int K, int d, int iter)
+double **run_kmeans(double **pListOfVec, double **pCentroids, int N, int K, int d, int iter, double epsilon)
 {
     int counter = 0, i = 0;
-    const double EPSILON = 0.001;
+    int *assignmentsToClusters;
     double deltaCentroids = 0.0;
     bool isConverged = false;
+
+    assignmentsToClusters = malloc(N * sizeof(int));
+    if (assignmentsToClusters == NULL)
+    {
+        fprintf(stderr, "An Error Has Occurred");
+        cleanup(pListOfVec, pCentroids, NULL, NULL, N, K, NULL, NULL);
+        exit(1);
+    }
 
     /*fun begins*/
 
@@ -145,7 +149,7 @@ double **run_kmeans(double **pListOfVec, double **pCentroids, int *assignmentsTo
             double *oldCentroid = pCentroids[i];
             double *newCentroid = update_centroid(pListOfVec, assignmentsToClusters, i, N, d, oldCentroid);
             deltaCentroids = calc_euclidian_distance(newCentroid, oldCentroid, d);
-            if (deltaCentroids >= EPSILON)
+            if (deltaCentroids >= epsilon)
             {
                 isConverged = false;
             }
@@ -154,29 +158,38 @@ double **run_kmeans(double **pListOfVec, double **pCentroids, int *assignmentsTo
         }
         counter++;
     }
+    
+    cleanup(NULL, NULL, NULL, assignmentsToClusters, 0, 0, NULL, NULL);
     return pCentroids;
 }
 
 double **python_list_to_matrix_array(PyObject *pyList, int N, int d)
 {
-
     double **pList = NULL;
     int i, j;
 
     pList = malloc(N * sizeof(double *));
     if (pList == NULL)
     {
-        PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for pList");
+        PyErr_SetString(PyExc_MemoryError, "An Error Has Occurred");
         return NULL; // Return NULL if memory allocation fails
     }
 
     for (i = 0; i < N; i++)
     {
         PyObject *vector = PyList_GetItem(pyList, i);
+
+        if ((int)PyList_Size(pyList) != N)
+        {
+            PyErr_SetString(PyExc_ValueError, "An Error Has Occurred");
+            cleanup(pList, NULL, NULL, NULL, i, 0, NULL, NULL);
+            return NULL; // Return NULL if vector size does not match d
+        }
+        
         pList[i] = malloc(d * sizeof(double));
         if (pList[i] == NULL)
         {
-            PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for pList[i]");
+            PyErr_SetString(PyExc_MemoryError, "An Error Has Occurred");
             cleanup(pList, NULL, NULL, NULL, i, 0, NULL, NULL);
 
             return NULL; // Return NULL if memory allocation fails
@@ -184,11 +197,26 @@ double **python_list_to_matrix_array(PyObject *pyList, int N, int d)
         for (j = 0; j < d; j++)
         {
             PyObject *item = PyList_GetItem(vector, j);
+
+            if (vector == NULL || !PyList_Check(vector))
+            {
+                PyErr_SetString(PyExc_TypeError, "An Error Has Occurred");
+                cleanup(pList, NULL, NULL, NULL, i, 0, NULL, NULL);
+                return NULL; // Return NULL if item is not a list
+            }
+
+            if ((int)PyList_Size(vector) != d)
+            {
+                PyErr_SetString(PyExc_ValueError, "An Error Has Occurred");
+                cleanup(pList, NULL, NULL, NULL, i, 0, NULL, NULL);
+                return NULL; // Return NULL if item is not a list
+            }
+
             pList[i][j] = PyFloat_AsDouble(item);
 
             if (PyErr_Occurred())
             {
-                PyErr_SetString(PyExc_TypeError, "Invalid item in list: expected a float");
+                PyErr_SetString(PyExc_TypeError, "An Error Has Occurred");
                 cleanup(pList, NULL, NULL, NULL, i + 1, 0, NULL, NULL);
                 return NULL; // Return NULL if conversion fails
             }
@@ -202,7 +230,7 @@ int *python_list_to_int_array(PyObject *pyList, int k)
     int *array = malloc(k * sizeof(int));
     if (array == NULL)
     {
-        PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for int array");
+        PyErr_SetString(PyExc_MemoryError, "An Error Has Occurred");
         return NULL; // Return NULL if memory allocation fails
     }
     PyObject *item;
@@ -212,14 +240,14 @@ int *python_list_to_int_array(PyObject *pyList, int k)
         item = PyList_GetItem(pyList, i);
         if (!PyLong_Check(item))
         {
-            PyErr_SetString(PyExc_TypeError, "Invalid item in list: expected an integer");
+            PyErr_SetString(PyExc_TypeError, "An Error Has Occurred");
             free(array);
             return NULL; // Return NULL if item is not an integer
         }
         array[i] = (int)PyLong_AsLong(item);
         if (PyErr_Occurred())
         {
-            PyErr_SetString(PyExc_TypeError, "Error converting item to integer");
+            PyErr_SetString(PyExc_TypeError, "An Error Has Occurred");
             free(array);
             return NULL; // Return NULL if conversion fails
         }
@@ -232,9 +260,8 @@ void *safe_realloc(void *pointer, size_t new_size)
     void *new_pointer = realloc(pointer, new_size);
     if (new_pointer == NULL)
     {
-        fprintf(stderr, "An Error Has Occured\n");
         free(pointer);
-        exit(1);
+        PyErr_SetString(PyExc_MemoryError, "An Error Has Occurred");
         return NULL;
     }
     return new_pointer;
@@ -346,7 +373,7 @@ PyObject *matrix_array_to_python_list(double **matrix, int N, int d)
     PyObject *outputList = PyList_New(N);
     if (outputList == NULL)
     {
-        PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for outputList");
+        PyErr_SetString(PyExc_MemoryError, "An Error Has Occurred");
         return NULL; // Return NULL if memory allocation fails
     }
 
@@ -358,7 +385,7 @@ PyObject *matrix_array_to_python_list(double **matrix, int N, int d)
         vectorList = PyList_New(d);
         if (vectorList == NULL)
         {
-            PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for vectorList");
+            PyErr_SetString(PyExc_MemoryError, "An Error Has Occurred");
             Py_DECREF(outputList);
             return NULL;
         }
@@ -367,7 +394,7 @@ PyObject *matrix_array_to_python_list(double **matrix, int N, int d)
             item = PyFloat_FromDouble(matrix[i][j]);
             if (item == NULL)
             {
-                PyErr_SetString(PyExc_MemoryError, "Memory allocation failed for item");
+                PyErr_SetString(PyExc_MemoryError, "An Error Has Occurred");
                 Py_DECREF(outputList);
                 Py_DECREF(vectorList);
                 return NULL;

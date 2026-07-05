@@ -1,10 +1,10 @@
-def kmeans(
+def fit(
     centroids: list[list[float]],
     vectors: list[list[float]],
-    assignments: list[int],
     N: int,
     k: int,
     d: int,
-    iter: int
+    iter: int,
+    epsilon: float
 ) -> list[list[float]]:
     ...

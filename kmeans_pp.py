@@ -53,7 +53,7 @@ def main():
     joined_df = joined_df.dropna()
     
     for line in joined_df.itertuples(index=False):
-        vector = Vector([float(val) for val in line[1:]], (int)line[0])
+        vector = Vector([float(val) for val in line[1:]], int(line[0]))
         vectors.append(vector)
         N += 1
         if d == 0:

@@ -1,0 +1,50 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Test 1",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/kmeans_pp.py",
+      "console": "integratedTerminal",
+      "args": [
+        "3",
+        "333",
+        "0",
+        "tests/input_1_db_1.txt",
+        "tests/input_1_db_2.txt"
+      ],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Test 2",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/kmeans_pp.py",
+      "console": "integratedTerminal",
+      "args": [
+        "7",
+        "300",
+        "0",
+        "tests/input_2_db_1.txt",
+        "tests/input_2_db_2.txt"
+      ],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "Test 3",
+      "type": "python",
+      "request": "launch",
+      "program": "${workspaceFolder}/kmeans_pp.py",
+      "console": "integratedTerminal",
+      "args": [
+        "15",
+        "350",
+        "0",
+        "tests/input_3_db_1.txt",
+        "tests/input_3_db_2.txt"
+      ],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}
